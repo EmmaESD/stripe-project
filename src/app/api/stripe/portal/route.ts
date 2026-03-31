@@ -14,13 +14,36 @@ export async function POST() {
   });
 
   if (!user?.stripeCustomerId) {
-    return NextResponse.json({ error: "Aucun abonnement trouvé" }, { status: 404 });
+    return NextResponse.json({ error: "Aucun customer Stripe trouvé" }, { status: 404 });
   }
 
-  const portalSession = await stripe.billingPortal.sessions.create({
-    customer: user.stripeCustomerId,
-    return_url: `${process.env.NEXT_PUBLIC_APP_URL}/dashboard`,
+  let subscriptionId = user.stripeSubscriptionId;
+
+  // Si l'ID n'est pas en DB, on le récupère directement depuis Stripe
+  if (!subscriptionId) {
+    const subscriptions = await stripe.subscriptions.list({
+      customer: user.stripeCustomerId,
+      status: "active",
+      limit: 1,
+    });
+    subscriptionId = subscriptions.data[0]?.id ?? null;
+  }
+
+  if (!subscriptionId) {
+    return NextResponse.json({ error: "Aucun abonnement actif trouvé" }, { status: 404 });
+  }
+
+  await stripe.subscriptions.update(subscriptionId, {
+    cancel_at_period_end: true,
   });
 
-  return NextResponse.json({ url: portalSession.url });
+  await prisma.user.update({
+    where: { id: user.id },
+    data: {
+      stripeStatus: "canceled",
+      stripeSubscriptionId: subscriptionId,
+    },
+  });
+
+  return NextResponse.json({ success: true });
 }
